@@ -1,0 +1,167 @@
+{
+  "name": "RAG - 4. Error Handler",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "4b5f4db0-1930-44cb-9215-bdc4710e241d",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $json;\n\nconst errorMessage =\n  (data.execution && data.execution.error && (data.execution.error.message || data.execution.error.description)) ||\n  data.message ||\n  \"Unknown error\";\n\nconst failedNode =\n  (data.execution && data.execution.lastNodeExecuted) ||\n  (data.trigger && data.trigger.node) ||\n  \"Unknown node\";\n\nconst workflowName = (data.workflow && data.workflow.name) || \"Unknown workflow\";\nconst timestamp = new Date().toISOString();\n\nconst logEntry = {\n  workflow: workflowName,\n  node: failedNode,\n  message: errorMessage,\n  timestamp\n};\n\nconsole.log(\"RAG Agent error captured:\", JSON.stringify(logEntry));\n\nreturn [{ json: logEntry }];"
+      },
+      "id": "2e22db6e-f5de-4538-8a0e-9e223e20687b",
+      "name": "Build Error Log Entry",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "29a4efcb-dd86-4032-830d-b3831896b8f9",
+      "name": "Debug - Error Log",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        448,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "log-error",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -80,
+        208
+      ],
+      "id": "5e69772c-f792-4353-a2c1-d950f0a36836",
+      "name": "Webhook",
+      "webhookId": "93c1b3d9-f143-424e-9be4-ed32f62c9beb"
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body || $input.first().json;\n\nconst logEntry = {\n  workflow: body.workflow || \"Unknown workflow\",\n  node: body.node || \"Unknown node\",\n  message: body.message || \"Unknown error\",\n  timestamp: body.timestamp || new Date().toISOString()\n};\n\nconsole.log(\"RAG Agent error captured (manual):\", JSON.stringify(logEntry));\n\nreturn [{ json: logEntry }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        128,
+        208
+      ],
+      "id": "8129fb05-e5e1-4bf8-972c-9720b6648961",
+      "name": "Normalize Manual Error"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        336,
+        208
+      ],
+      "id": "2fd9409e-3beb-483f-9585-30e6b67838f1",
+      "name": "Debug - Error Log (Manual)"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"logged\": true } }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        544,
+        208
+      ],
+      "id": "19b5ceca-22af-4ba9-84fb-30c5afdff29f",
+      "name": "Respond to Webhook"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Build Error Log Entry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Error Log Entry": {
+      "main": [
+        [
+          {
+            "node": "Debug - Error Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Normalize Manual Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Manual Error": {
+      "main": [
+        [
+          {
+            "node": "Debug - Error Log (Manual)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Debug - Error Log (Manual)": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "288e43ab-ae50-4dd2-a290-28d3bea61966",
+  "meta": {
+    "instanceId": "8942ced4274b53b4e17d78e836ce7937d58bdc74c5c06f3e1657fe125f390dd2"
+  },
+  "nodeGroups": [],
+  "id": "VvmxbBtIyeVPLUOX",
+  "tags": []
+}

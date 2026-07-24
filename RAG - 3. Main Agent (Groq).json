@@ -1,0 +1,521 @@
+{
+  "name": "RAG - 3. Main Agent (Groq)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "rag-agent",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "2af05882-e281-453e-97ae-c2aa7bab9517",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -1616,
+        736
+      ],
+      "webhookId": "473ac397-37c8-4189-88ab-524175f2c579"
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body || $input.first().json;\nconst userQuery = body.user_query;\nconst customerId = body.customer_id || \"anonymous\";\n\nif (!userQuery) {\n  throw new Error('Request body must include a \"user_query\" field, e.g. { \"user_query\": \"...\" }.');\n}\n\nreturn [{ json: { userQuery, customerId } }];"
+      },
+      "id": "66e31cc5-8dc8-4a6c-a3af-8576cc80e81f",
+      "name": "Extract User Query",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1392,
+        736
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://ujsagar.app.n8n.cloud/webhook/kb-retriever",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { \"query\": $json.userQuery } }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "10716f41-32c4-41ea-a3d3-34c0726fe396",
+      "name": "Call KB Retriever",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -1168,
+        736
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const state = $('Extract User Query').first().json;\nconst snippetItems = $input.all().map(i => i.json);\n\nconst systemPrompt = \"You are a helpful billing support assistant. Use ONLY the following snippets to answer the user. Output your response as a JSON object with two fields: answer (your answer to the user) and confidence (a number between 0 and 1). Calibrate confidence using this rubric: use 0.85-1.0 if a snippet directly and completely answers the question; use 0.5-0.7 if the snippets are only partially relevant or require some inference to answer; use below 0.3 if the snippets do not address the question at all. Do not under-rate confidence just because the answer is short - a short, complete, directly-supported answer should score high. Respond with ONLY the JSON object, no other text.\";\n\nconst snippetsText = snippetItems\n  .map((s, idx) => `Snippet ${idx + 1} (relevance score: ${s.score}): ${s.snippet}`)\n  .join(\"\\n\");\n\nconst userPrompt = `Snippets:\\n${snippetsText}\\n\\nUser question: ${state.userQuery}`;\n\nreturn [{\n  json: {\n    userQuery: state.userQuery,\n    customerId: state.customerId,\n    snippets: snippetItems,\n    messages: [\n      { role: \"system\", content: systemPrompt },\n      { role: \"user\", content: userPrompt }\n    ]\n  }\n}];"
+      },
+      "id": "4eb585be-994b-4cfc-9c98-173245ead0ca",
+      "name": "Build LLM Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -944,
+        736
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.groq.com/openai/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ {\n  \"model\": \"llama-3.3-70b-versatile\",\n  \"messages\": $json.messages,\n  \"temperature\": 0.2,\n  \"response_format\": { \"type\": \"json_object\" }\n} }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "c463ddb0-bc48-4519-8cd4-83ce7ef0ea87",
+      "name": "Call Groq LLM",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -720,
+        736
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "XX0m98EFOQWvbdf2",
+          "name": "Header Auth account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const state = $('Build LLM Prompt').first().json;\nconst response = $json;\n\nconst choice = response.choices && response.choices[0];\nif (!choice) {\n  throw new Error('Unexpected response format from the LLM API.');\n}\n\nlet parsed;\ntry {\n  parsed = JSON.parse(choice.message.content);\n} catch (e) {\n  // Model didn't return clean JSON - degrade gracefully to a low-confidence\n  // answer so the workflow still routes to ticket creation instead of failing.\n  parsed = { answer: choice.message.content, confidence: 0.3 };\n}\n\nconst answer = typeof parsed.answer === \"string\" ? parsed.answer : \"I'm not sure how to answer that.\";\nconst confidence = typeof parsed.confidence === \"number\" ? parsed.confidence : 0.3;\n\nconst usage = response.usage || {};\n\nreturn [{\n  json: {\n    userQuery: state.userQuery,\n    customerId: state.customerId,\n    answer,\n    confidence,\n    usage: {\n      prompt_tokens: usage.prompt_tokens || 0,\n      completion_tokens: usage.completion_tokens || 0,\n      total_tokens: usage.total_tokens || 0\n    }\n  }\n}];"
+      },
+      "id": "e4e815cd-1b05-4907-8a9e-d1efec839149",
+      "name": "Parse LLM Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -496,
+        736
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {},
+      "id": "85e67cb9-fbd3-42d7-8088-ea73b9d6eceb",
+      "name": "Debug - Token Usage",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        -272,
+        736
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{$json.confidence}}",
+              "rightValue": 0.7,
+              "operator": {
+                "type": "number",
+                "operation": "lt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c525a163-042c-4884-aef5-97d3e7766765",
+      "name": "Confidence < 0.7?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -48,
+        736
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const confidence = $json.confidence;\nconst priority = confidence < 0.5 ? \"high\" : \"medium\";\nreturn [{ json: { ...$json, priority } }];"
+      },
+      "id": "1d5429e9-3bbb-4747-bb1c-29c1d661c286",
+      "name": "Determine Priority",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        176,
+        592
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://ujsagar.app.n8n.cloud/webhook/ticketing-system",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { \"issue_summary\": $json.userQuery, \"ticket_priority\": $json.priority, \"customer_id\": $json.customerId } }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "d5bcac7d-04e5-4e8b-867a-963deb0f6a3e",
+      "name": "Call Ticketing System",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        400,
+        592
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const state = $('Determine Priority').first().json;\nconst ticket = $json;\n\nreturn [{\n  json: {\n    finalResponse: {\n      answer: state.answer,\n      confidence: state.confidence,\n      ticket_id: ticket.ticket_id,\n      message: `I'm not fully confident in this answer. A support ticket has been created for you: ${ticket.ticket_id}`\n    },\n    tokenUsage: state.usage\n  }\n}];"
+      },
+      "id": "dd8c0ccc-b64c-47c7-a588-161148d68f55",
+      "name": "Assemble Low-Confidence Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        624,
+        592
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{\n  json: {\n    finalResponse: {\n      answer: $json.answer,\n      confidence: $json.confidence\n    },\n    tokenUsage: $json.usage\n  }\n}];"
+      },
+      "id": "e70973b3-eaef-47bb-8b33-556c2648e825",
+      "name": "Assemble High-Confidence Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        384,
+        880
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json.finalResponse }}",
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "X-Total-Tokens",
+                "value": "={{ $json.tokenUsage ? $json.tokenUsage.total_tokens : 0 }}"
+              }
+            ]
+          }
+        }
+      },
+      "id": "e8b6045f-aa22-4885-ac5e-ea17311c3316",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1056,
+        736
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const err = $json;\nconst message = (err.error && err.error.message) || err.message || \"An unexpected error occurred.\";\nconst failedNode = $prevNode.name;\nconst timestamp = new Date().toISOString();\n\nreturn [{\n  json: {\n    finalResponse: {\n      answer: null,\n      error: `Sorry, something went wrong while processing your request: ${message}. Please try again shortly.`\n    },\n    _errorLog: {\n      node: failedNode,\n      message,\n      timestamp\n    }\n  }\n}];"
+      },
+      "id": "7ee75ce4-19bd-4121-a329-2af6dce77564",
+      "name": "Format Graceful Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -496,
+        1024
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"answer\": null, \"error\": $('Format Graceful Error').item.json.finalResponse.error, \"Error logged\": $json.logged === true } }}",
+        "options": {
+          "responseCode": 500
+        }
+      },
+      "id": "1e1d6ffa-7912-4dec-8d2e-b17ceec40cdb",
+      "name": "Respond Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        -48,
+        1024
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://ujsagar.app.n8n.cloud/webhook/log-error",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { \"workflow\": \"RAG - 3. Main Agent (Groq)\", \"node\": $json._errorLog.node, \"message\": $json._errorLog.message, \"timestamp\": $json._errorLog.timestamp } }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -288,
+        1024
+      ],
+      "id": "14b543a7-4560-4d46-b3ef-ed9e42d3ac53",
+      "name": "Log Error to Handler",
+      "onError": "continueErrorOutput"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Extract User Query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract User Query": {
+      "main": [
+        [
+          {
+            "node": "Call KB Retriever",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Graceful Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call KB Retriever": {
+      "main": [
+        [
+          {
+            "node": "Build LLM Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Graceful Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build LLM Prompt": {
+      "main": [
+        [
+          {
+            "node": "Call Groq LLM",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Graceful Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Groq LLM": {
+      "main": [
+        [
+          {
+            "node": "Parse LLM Response",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Graceful Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse LLM Response": {
+      "main": [
+        [
+          {
+            "node": "Debug - Token Usage",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Graceful Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Debug - Token Usage": {
+      "main": [
+        [
+          {
+            "node": "Confidence < 0.7?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Confidence < 0.7?": {
+      "main": [
+        [
+          {
+            "node": "Determine Priority",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Assemble High-Confidence Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Determine Priority": {
+      "main": [
+        [
+          {
+            "node": "Call Ticketing System",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Ticketing System": {
+      "main": [
+        [
+          {
+            "node": "Assemble Low-Confidence Response",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Graceful Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Assemble Low-Confidence Response": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Assemble High-Confidence Response": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Graceful Error": {
+      "main": [
+        [
+          {
+            "node": "Log Error to Handler",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Error to Handler": {
+      "main": [
+        [
+          {
+            "node": "Respond Error",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false,
+    "timeSavedMode": "fixed",
+    "errorWorkflow": "VvmxbBtIyeVPLUOX",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "versionId": "8e2966e9-77fb-4746-9222-345573454bfa",
+  "meta": {
+    "instanceId": "8942ced4274b53b4e17d78e836ce7937d58bdc74c5c06f3e1657fe125f390dd2"
+  },
+  "nodeGroups": [],
+  "id": "G6IYUfx7I7QXklhe",
+  "tags": []
+}

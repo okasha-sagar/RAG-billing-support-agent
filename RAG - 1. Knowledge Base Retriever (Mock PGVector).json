@@ -1,0 +1,139 @@
+{
+  "name": "RAG - 1. Knowledge Base Retriever (Mock PGVector)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "kb-retriever",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "94b338d2-5e22-4554-8685-fab684c9c786",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "67349de4-11b2-41b0-b167-7b57748be2d2"
+    },
+    {
+      "parameters": {
+        "jsCode": "const STOPWORDS = new Set([\n  \"a\",\"an\",\"the\",\"is\",\"are\",\"was\",\"were\",\"do\",\"does\",\"did\",\"i\",\"you\",\"your\",\n  \"my\",\"me\",\"we\",\"our\",\"of\",\"to\",\"for\",\"in\",\"on\",\"and\",\"or\",\"if\",\"it\",\"its\",\n  \"this\",\"that\",\"be\",\"can\",\"how\",\"what\",\"please\",\"about\",\"with\"\n]);\n\nfunction tokenize(text) {\n  return (text || \"\")\n    .toLowerCase()\n    .replace(/[^a-z0-9\\s]/g, \" \")\n    .split(/\\s+/)\n    .filter(t => t && !STOPWORDS.has(t));\n}\n\nfunction jaccard(aTokens, bTokens) {\n  const setA = new Set(aTokens);\n  const setB = new Set(bTokens);\n  const intersection = new Set([...setA].filter(x => setB.has(x)));\n  const union = new Set([...setA, ...setB]);\n  if (union.size === 0) return 0;\n  return intersection.size / union.size;\n}\n\nconst snippets = [\n  \"You can update your payment method by logging into your account, navigating to 'Billing', and clicking 'Update Payment Method'.\",\n  \"Our refund policy allows full refunds within 30 days of purchase if the product is defective. Contact billing@example.com to initiate a refund.\",\n  \"Your subscription renews automatically on the 1st of each month. To cancel, go to Subscription Settings and click 'Cancel Subscription' before the next billing date.\",\n  \"If you see a charge you don't recognize, please check your account's recent orders first. If the charge remains unexplained, open a ticket via our support portal.\",\n  \"We accept Visa, MasterCard, American Express, and PayPal. We do not accept checks or wire transfers.\",\n  \"Invoice PDFs are available in the 'Billing History' section of your account. You can filter by year and download them individually.\",\n  \"For enterprise customers, volume discounts are available on annual plans. Contact our sales team to request a custom quote.\",\n  \"Credit card validation errors usually occur due to an expired card or incorrect billing address. Verify that your card is still valid and the address matches your bank records.\"\n];\n\nconst body = $input.first().json.body || $input.first().json;\nconst query = body.query;\n\nif (!query) {\n  throw new Error('Request body must include a \"query\" field, e.g. { \"query\": \"...\" }.');\n}\n\nconst queryTokens = tokenize(query);\n\nconst scored = snippets.map(s => ({\n  snippet: s,\n  score: Math.round(jaccard(queryTokens, tokenize(s)) * 1000) / 1000\n}));\n\nscored.sort((a, b) => b.score - a.score);\n\nconst top3 = scored.slice(0, 3);\n\nreturn [{ json: { results: top3 } }];"
+      },
+      "id": "6cece073-93ed-4dcb-8155-a200cca6b06c",
+      "name": "Compute Similarity (Jaccard)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const err = $json;\nconst message = (err.error && err.error.message) || err.message || \"an unexpected error occurred\";\nreturn [{\n  json: {\n    results: [],\n    error: `KB retriever error: ${message}`\n  }\n}];"
+      },
+      "id": "40763ac8-3167-46ae-aaa5-dc57216447fe",
+      "name": "Format KB Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json.results }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "c34f8356-9023-47fd-8c2c-2bdbb59b92ff",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        448,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"results\": [], \"error\": $json.error } }}",
+        "options": {
+          "responseCode": 500
+        }
+      },
+      "id": "08669a8b-faa2-477c-b08d-d75ea7bcefd5",
+      "name": "Respond Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        448,
+        192
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Compute Similarity (Jaccard)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compute Similarity (Jaccard)": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format KB Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format KB Error": {
+      "main": [
+        [
+          {
+            "node": "Respond Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "65e3a6e0-8a98-4efd-ab92-7b333d48c747",
+  "meta": {
+    "instanceId": "8942ced4274b53b4e17d78e836ce7937d58bdc74c5c06f3e1657fe125f390dd2"
+  },
+  "nodeGroups": [],
+  "id": "vxouLt70EL7pdsB3",
+  "tags": []
+}

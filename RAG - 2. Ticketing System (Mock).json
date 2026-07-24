@@ -1,0 +1,160 @@
+{
+  "name": "RAG - 2. Ticketing System (Mock)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ticketing-system",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "a91ef26a-a9a6-4da3-b3f0-133cd725c13e",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "b32207f6-06dc-4baa-807e-18353b51dd27"
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body || $input.first().json;\n\nconst issueSummary = body.issue_summary || \"No summary provided\";\nconst ticketPriority = [\"low\", \"medium\", \"high\"].includes(body.ticket_priority) ? body.ticket_priority : \"medium\";\nconst customerId = body.customer_id || \"anonymous\";\n\nconst ticketId = \"TICKET-\" + Date.now();\n\nconst ticket = {\n  ticket_id: ticketId,\n  issue_summary: issueSummary,\n  ticket_priority: ticketPriority,\n  customer_id: customerId,\n  created_at: new Date().toISOString()\n};\n\nconsole.log(\"New ticket created:\", JSON.stringify(ticket));\n\nreturn [{\n  json: {\n    ticket_id: ticketId,\n    status: \"created\",\n    _ticketDetails: ticket\n  }\n}];"
+      },
+      "id": "0824af1c-1fc0-4375-b7f4-915cb47ba165",
+      "name": "Create Ticket",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {},
+      "id": "9194e256-7362-4800-bde7-c771f02fa2ac",
+      "name": "Debug - Ticket Log",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        448,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const err = $json;\nconst message = (err.error && err.error.message) || err.message || \"an unexpected error occurred\";\nreturn [{\n  json: {\n    ticket_id: null,\n    status: \"failed\",\n    error: `Ticketing system error: ${message}`\n  }\n}];"
+      },
+      "id": "a8d146f9-6390-4cba-aa7d-62914cf156fb",
+      "name": "Format Ticketing Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"ticket_id\": $json.ticket_id, \"status\": $json.status } }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "1cc7fa62-e831-474e-8660-08658fa0e071",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        672,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"ticket_id\": null, \"status\": \"failed\", \"error\": $json.error } }}",
+        "options": {
+          "responseCode": 500
+        }
+      },
+      "id": "e4453f78-8fd2-4a21-8f69-0e2da1de3eec",
+      "name": "Respond Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        448,
+        320
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Create Ticket",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Ticket": {
+      "main": [
+        [
+          {
+            "node": "Debug - Ticket Log",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Ticketing Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Debug - Ticket Log": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Ticketing Error": {
+      "main": [
+        [
+          {
+            "node": "Respond Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "f10748de-7c23-42c2-81d1-ff526ebb6d37",
+  "meta": {
+    "instanceId": "8942ced4274b53b4e17d78e836ce7937d58bdc74c5c06f3e1657fe125f390dd2"
+  },
+  "nodeGroups": [],
+  "id": "aHKr9AEo5YnJKBp2",
+  "tags": []
+}
